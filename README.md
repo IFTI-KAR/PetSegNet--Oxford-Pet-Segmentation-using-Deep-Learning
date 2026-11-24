@@ -1,162 +1,90 @@
-# PetSegNet 🐾
+# PetSegNet — Oxford-IIIT Pet Segmentation & Classification
 
-**Joint Pet Segmentation and Breed Classification using U-Net Architectures on the Oxford-IIIT Pet Dataset**
+**Multi-Task U-Net vs. Attention U-Net Semantic Segmentation & 37-Breed Classification**
+
+![PyTorch](https://img.shields.io/badge/Deep_Learning-PyTorch-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)
+![Jupyter](https://img.shields.io/badge/Notebook-Jupyter-F37626?style=flat-square&logo=jupyter&logoColor=white)
+![Albumentations](https://img.shields.io/badge/Augmentation-Albumentations-150458?style=flat-square&logo=python&logoColor=white)
+![Dataset](https://img.shields.io/badge/Dataset-Oxford--IIIT_Pet_(37_Breeds)-0A7EA4?style=flat-square)
+
+PetSegNet investigates semantic trimap segmentation and fine-grained breed classification on the **Oxford-IIIT Pet Dataset** (~7,400 images across 37 dog and cat breeds), systematically comparing a standard **Base U-Net** against an **Attention U-Net with a multi-task classification head**.
+
+> **Note on Visual Outputs:** All training curves, segmentation mask overlays, and evaluation metrics live inside [oxford-pet-segmentation-using-deep-learning.ipynb](oxford-pet-segmentation-using-deep-learning.ipynb) (`0` extracted static PNG cell outputs saved in git). Open the notebook in Jupyter or Google Colab to view or re-run visual plots.
 
 ---
 
-## Overview
+## Architecture Comparison
 
-PetSegNet is a deep learning project that simultaneously performs **binary foreground segmentation** (pet vs. background) and **37-class breed classification** on pet images, using a shared encoder-decoder U-Net backbone. Two architectures are implemented and compared:
+```mermaid
+flowchart TB
+    Input["Input RGB Image (256 x 256)"] --> Enc["Shared U-Net Encoder"]
+    Enc --> Bottleneck["Bottleneck Features"]
 
-- **Base U-Net + Classifier** — standard U-Net with a classification head attached at the bottleneck
-- **Attention U-Net + Classifier** — same structure enhanced with attention gates at every decoder skip connection
+    subgraph Base["Model 1: Base U-Net"]
+        Bottleneck -->|"Direct Skip Connections"| Dec1["U-Net Decoder"]
+        Dec1 --> Mask1["3-Class Pixel Trimap Mask"]
+    end
 
-Both models are trained end-to-end with a combined segmentation + classification loss on the [Oxford-IIIT Pet Dataset](https://www.robots.ox.ac.uk/~vgg/data/pets/).
+    subgraph AttMulti["Model 2: Attention U-Net + Classifier"]
+        Bottleneck -->|"Attention Gates (Spatial Focus)"| Dec2["Attention U-Net Decoder"]
+        Bottleneck -->|"Global Pooling + MLP"| Cls["37-Breed Classification Head"]
+        Dec2 --> Mask2["3-Class Pixel Trimap Mask"]
+    end
+```
+
+---
+
+## Experimental Setup & Highlights
+
+- **Dataset & Split**: Oxford-IIIT Pet Dataset (~7,400 images, 37 cat/dog breeds) partitioned into a **70% / 15% / 15%** train / validation / test split at `256 x 256` resolution with batch size `8`.
+- **Data Augmentation**: Spatial and intensity transforms powered by **Albumentations** alongside synchronized mask resizing.
+- **Hybrid Multi-Task Loss**: Combines region overlap and pixel-level classification with breed supervision:
+
+$$\mathcal{L}_{\text{total}} = 0.5 \cdot \mathcal{L}_{\text{Dice}} + 0.5 \cdot \mathcal{L}_{\text{CE}}^{\text{seg}} + \mathcal{L}_{\text{CE}}^{\text{cls}}$$
+
+- **Optimization**: Trained with **AdamW** (`lr = 3e-4`) and evaluated across Mean IoU, Dice score, pixel accuracy, and 37-way breed accuracy.
+
+---
+
+## Configuration Summary
+
+| Parameter | Setting |
+| :--- | :--- |
+| **Notebook** | `oxford-pet-segmentation-using-deep-learning.ipynb` |
+| **Dataset** | Oxford-IIIT Pet Dataset (~7,400 images, 37 breeds) |
+| **Data Split** | 70% Train / 15% Validation / 15% Test |
+| **Input Resolution** | `256 x 256` |
+| **Batch Size** | `8` |
+| **Optimizer** | `AdamW` (`lr = 3e-4`) |
+| **Segmentation Targets** | 3-Class Trimap (Foreground Pet, Background, Boundary) |
+| **Segmentation Loss** | `0.5 * Dice + 0.5 * CrossEntropy` (+ Classification `CrossEntropy` for Multi-Task) |
 
 ---
 
 ## Project Structure
 
-```
-PetSegNet/
-├── g6-hhhhfgf7.ipynb          # Main training and evaluation notebook
-├── best_base_unet_classifier.pth       # Saved weights — Base U-Net
-├── best_attention_unet_classifier.pth  # Saved weights — Attention U-Net
+```text
+PetSegNet-Oxford-Pet-Segmentation-using-Deep-Learning/
+├── oxford-pet-segmentation-using-deep-learning.ipynb   # Full end-to-end training & evaluation notebook
 └── README.md
 ```
 
 ---
 
-## Dataset
+## Local Setup
 
-**Oxford-IIIT Pet Dataset**
+### Prerequisites
 
-| Property | Detail |
-|---|---|
-| Images | ~7,400 pet images |
-| Classes | 37 breeds (12 cat, 25 dog) |
-| Annotations | Trimap segmentation masks (foreground / background / boundary) |
-| Mask conversion | Boundary pixels merged into foreground → binary masks (0 = bg, 1 = fg) |
+- Python 3.9+
+- PyTorch (GPU/CUDA recommended)
+- `albumentations`, `torchvision`, `numpy`, `matplotlib`, `jupyter`
 
-**Splits (stratified by class):**
-
-| Split | Proportion |
-|---|---|
-| Train | 70% |
-| Validation | 15% |
-| Test | 15% |
-
----
-
-## Model Architectures
-
-### Base U-Net + Classifier
-
-A standard 4-level encoder-decoder U-Net (64 → 128 → 256 → 512 → 1024 channels) with a classification head (`AdaptiveAvgPool → FC(1024→512→256→37)`) branching off the bottleneck. Skip connections concatenate encoder features into the decoder.
-
-### Attention U-Net + Classifier
-
-Identical to Base U-Net, but each skip connection passes through an **Attention Gate** that computes a spatial attention map from the decoder query and encoder key. This allows the model to selectively focus on relevant regions during upsampling.
-
----
-
-## Loss Function
-
-The total loss combines segmentation and classification objectives:
-
-```
-Total Loss = Seg Loss + Cls Loss
-
-Seg Loss  = 0.5 × Dice Loss + 0.5 × CrossEntropy Loss
-Cls Loss  = CrossEntropy Loss
-```
-
-The Dice Loss is computed per-sample over the foreground channel, then averaged across the batch.
-
----
-
-## Metrics
-
-**Segmentation**
-- Mean IoU (foreground + background, averaged)
-- Dice Score (foreground)
-- Pixel Accuracy
-
-**Classification**
-- Accuracy
-- Macro Precision, Recall, F1
-
----
-
-## Training Details
-
-| Hyperparameter | Value |
-|---|---|
-| Image size | 256 × 256 |
-| Batch size | 8 |
-| Optimizer | AdamW (lr=3e-4, weight decay=1e-4) |
-| Scheduler | ReduceLROnPlateau (factor=0.5, patience=5) |
-| Early stopping | Patience=15, monitors `val_mIoU + val_F1` |
-| Gradient clipping | max_norm=1.0 |
-| Seed | 42 |
-
-**Data Augmentation (training only):**
-RandomResizedCrop, HorizontalFlip, VerticalFlip, RandomRotate90, ShiftScaleRotate, ElasticTransform, GridDistortion, RandomBrightnessContrast, HueSaturationValue, CLAHE, RandomGamma, GaussianBlur, GaussNoise — all via [Albumentations](https://albumentations.ai/).
-
----
-
-## Requirements
+### Running the Notebook
 
 ```bash
-pip install torch==2.1.2 torchvision==0.16.2
-pip install albumentations==1.4.6 albucore==0.0.16
-pip install timm opencv-python pillow
-pip install pandas==2.2.2 numpy==1.26.4
-pip install scikit-learn matplotlib tqdm
+git clone https://github.com/IFTI-KAR/PetSegNet-Oxford-Pet-Segmentation-using-Deep-Learning.git
+cd PetSegNet-Oxford-Pet-Segmentation-using-Deep-Learning
+
+# Launch Jupyter Notebook / JupyterLab
+jupyter notebook oxford-pet-segmentation-using-deep-learning.ipynb
 ```
-
----
-
-## Usage
-
-### Training
-
-Open `g6-hhhhfgf7.ipynb` on Kaggle and run all cells. Checkpoints are saved to `/kaggle/working/` and resume automatically if a checkpoint already exists.
-
-```python
-base_unet_model, base_history = train_model(
-    model=base_unet_model,
-    train_loader=train_loader,
-    val_loader=val_loader,
-    epochs=80,
-    lr=3e-4,
-    resume_training=True,
-    checkpoint_path=BASE_CHECKPOINT_PATH
-)
-```
-
-### Inference on a Custom Image
-
-```python
-show_prediction_from_path(
-    model=attention_unet_model,
-    image_path="/path/to/your/image.jpg",
-    true_class_name="Bengal"   # optional
-)
-```
-
-This displays three panels: the original image, the original image (no ground truth for external images), and the predicted segmentation mask overlaid with the predicted breed label.
-
----
-
-## Results
-
-Both models are evaluated on the held-out test set across all segmentation and classification metrics. A comparison table (`comparison_df`) is generated at the end of the notebook summarising mIoU, Dice, Pixel Accuracy, Accuracy, Precision, Recall, and F1 for both architectures side-by-side.
-
----
-
-## Acknowledgements
-
-- [Oxford-IIIT Pet Dataset](https://www.robots.ox.ac.uk/~vgg/data/pets/) — O. M. Parkhi et al., 2012
-- [Attention U-Net](https://arxiv.org/abs/1804.03999) — O. Oktay et al., 2018
-- [Albumentations](https://albumentations.ai/) for augmentation pipelines
